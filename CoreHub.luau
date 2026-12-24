@@ -1,5 +1,5 @@
 --[[
-    COREHUB - Ascendia Online OP Suite  (v2.4)
+    COREHUB - Ascendia Online Script  (v2.4)
     Tabs: Movement | Farm | Quests | Tower | Inventory | Visuals | Misc
     Movement: walk speed, velocity flight (same rig the game's own WingFlight uses,
     no CFrame teleports), infinite jump, noclip.
@@ -13,8 +13,9 @@
     the game's own Balance.WeaponDamage + Quality + Upgrades) and best armor (EHP).
     Visuals: ESP with names / health / distance. Misc: anti-AFK, session stats.
     UI: CoreHub monochrome spade theme (black / white / silver), loading screen,
-    welcome card with the Discord invite (discord.gg/DRKCjUdBG), animated tabs,
-    toasts, draggable icon, RightShift toggles the window.
+    welcome card with the script name, feature line, Discord invite
+    (discord.gg/DRKCjUdBG) and 24h key link (work.ink/3eTn/corehub-script),
+    animated tabs, toasts, draggable icon, RightShift toggles the window.
 --]]
 
 local Players = game:GetService("Players")
@@ -27,6 +28,20 @@ local HttpService = game:GetService("HttpService")
 local Workspace = game:GetService("Workspace")
 
 local LP = Players.LocalPlayer
+if not LP then
+    -- Mobile executors often inject at "join" before LocalPlayer replicates.
+    local okLp, waitedLp = pcall(function()
+        return Players:WaitForChild("LocalPlayer", 20)
+    end)
+    LP = (okLp and waitedLp) or Players.LocalPlayer
+end
+if not LP then
+    error("[CoreHub] LocalPlayer unavailable - retry the script after joining the game")
+end
+
+-- Touch devices are the reason the UI had a separate render path: no gethui
+-- dependence, bigger hit targets and a tap hint instead of RightShift.
+local IS_TOUCH = UserInputService.TouchEnabled == true
 
 local okVim, VirtualInputManager = pcall(function()
     return game:GetService("VirtualInputManager")
@@ -59,6 +74,10 @@ end
 local DESIGN_W, DESIGN_H = 584, 452
 local INVITE_CODE = "discord.gg/DRKCjUdBG"
 local INVITE_URL = "https://discord.gg/DRKCjUdBG"
+local SCRIPT_NAME = "Ascendia Online Script"
+local SCRIPT_TAGLINE = "CoreHub OP Suite v2.4 - speed, fly, auto-farm, quests, tower, auto-equip and ESP."
+local GATE_URL = "https://work.ink/3eTn/corehub-script"
+local GATE_LABEL = "work.ink/3eTn/corehub-script"
 
 -- CoreHub palette: ace-of-spades monochrome - black card table, white ink, silver edge.
 local T = {
@@ -796,6 +815,21 @@ local function copyDiscordInvite(silent)
             toast("Invite copied: " .. INVITE_CODE, T.accent)
         else
             toast("Copy blocked - invite: " .. INVITE_CODE, T.amber)
+        end
+    end
+    return ok
+end
+
+local function copyGateLink(silent)
+    local ok = false
+    if type(setclipboard) == "function" then
+        ok = pcall(setclipboard, GATE_URL)
+    end
+    if not silent then
+        if ok then
+            toast("Key link copied: " .. GATE_LABEL, T.accent)
+        else
+            toast("Key link: " .. GATE_LABEL, T.amber)
         end
     end
     return ok
@@ -2791,29 +2825,79 @@ end))
 ----------------------------------------------------------------------
 -- 12. UI shell
 ----------------------------------------------------------------------
+-- Mobile-safe GUI parent. On phones/tablets gethui() frequently returns a
+-- container that is not wired into the render tree (or CoreGui writes are
+-- silently dropped), so the ScreenGui exists but never draws. PlayerGui is the
+-- one parent every executor can write and the client always renders, so touch
+-- devices use it first; desktop keeps gethui/CoreGui (survives ResetOnSpawn).
+local function getPlayerGui()
+    local pg = LP:FindFirstChild("PlayerGui")
+    if pg then
+        return pg
+    end
+    local ok, waited = pcall(function()
+        return LP:WaitForChild("PlayerGui", 10)
+    end)
+    if ok and waited then
+        return waited
+    end
+    local ok2, svc = pcall(function()
+        return game:GetService("Players"):FindFirstChildWhichIsA("PlayerGui") or game:GetService("CoreGui")
+    end)
+    return (ok2 and svc) or nil
+end
+
+local function isRenderableParent(p)
+    if not p then
+        return false
+    end
+    local ok, isDesc = pcall(function()
+        return p:IsDescendantOf(game)
+    end)
+    return ok and isDesc == true
+end
+
 local function getGuiParent()
+    local playerGui = getPlayerGui()
+    if IS_TOUCH then
+        if isRenderableParent(playerGui) then
+            return playerGui
+        end
+        return playerGui or game:GetService("CoreGui")
+    end
     if typeof(gethui) == "function" then
         local ok, hui = pcall(gethui)
-        if ok and hui then
+        if ok and isRenderableParent(hui) then
             return hui
         end
     end
     local ok2, cg = pcall(function()
         return game:GetService("CoreGui")
     end)
-    if ok2 and cg then
+    if ok2 and isRenderableParent(cg) then
         return cg
     end
-    return LP:FindFirstChild("PlayerGui")
+    return playerGui
 end
 
 local guiParent = getGuiParent()
-for _, parent in ipairs({ guiParent, LP:FindFirstChild("PlayerGui") }) do
+local cleanupParents = { guiParent, LP:FindFirstChild("PlayerGui") }
+if typeof(getgenv) == "function" then
+    local okG, env = pcall(getgenv)
+    if okG and type(env) == "table" and env.LumenHub_GuiParent then
+        cleanupParents[#cleanupParents + 1] = env.LumenHub_GuiParent
+    end
+end
+for _, parent in ipairs(cleanupParents) do
     if parent then
         for _, oldName in ipairs({ "LumenHub", "AscendiaOP_ollie" }) do
-            local old = parent:FindFirstChild(oldName)
-            if old then
-                old:Destroy()
+            local okF, old = pcall(function()
+                return parent:FindFirstChild(oldName)
+            end)
+            if okF and old then
+                pcall(function()
+                    old:Destroy()
+                end)
             end
         end
     end
@@ -2827,6 +2911,25 @@ local ScreenGui = create("ScreenGui", {
     DisplayOrder = 999,
     ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 })
+
+-- A ScreenGui parented to something unrenderable shows nothing; fall back to
+-- PlayerGui before building a single frame so the mobile UI never goes dark.
+if not isRenderableParent(ScreenGui.Parent) then
+    local playerGui = LP:FindFirstChild("PlayerGui") or getPlayerGui()
+    if playerGui then
+        ScreenGui.Parent = playerGui
+        guiParent = playerGui
+    end
+end
+do
+    local okG, env = pcall(function()
+        return (typeof(getgenv) == "function" and getgenv()) or _G
+    end)
+    if okG and type(env) == "table" then
+        env.LumenHub_GuiParent = ScreenGui.Parent
+    end
+end
+print("[CoreHub] UI parent: " .. tostring(ScreenGui.Parent and ScreenGui.Parent:GetFullName() or "nil") .. (IS_TOUCH and " (touch)" or ""))
 
 local Main = create("Frame", {
     Name = "Main",
@@ -2954,7 +3057,7 @@ create("TextLabel", {
     FontFace = FONT.semibold,
     TextSize = 9,
     TextColor3 = T.muted,
-    Text = "ASCENDIA ONLINE  |  OP SUITE  |  v2.4",
+    Text = "ASCENDIA ONLINE SCRIPT  |  OP SUITE  |  v2.4",
     TextXAlignment = Enum.TextXAlignment.Left,
     TextTruncate = Enum.TextTruncate.AtEnd,
     ZIndex = 4,
@@ -3020,11 +3123,13 @@ create("Frame", {
 })
 
 local function headerButton(text, xOff, color)
+    local btnW, btnH = IS_TOUCH and 40 or 28, IS_TOUCH and 36 or 26
+    local btnX = IS_TOUCH and (xOff - 10) or xOff
     local btn = create("TextButton", {
         Parent = Header,
         AnchorPoint = Vector2.new(1, 0.5),
-        Position = UDim2.new(1, xOff, 0.5, 0),
-        Size = UDim2.fromOffset(28, 26),
+        Position = UDim2.new(1, btnX, 0.5, 0),
+        Size = UDim2.fromOffset(btnW, btnH),
         BackgroundColor3 = T.card,
         BackgroundTransparency = 0.12,
         BorderSizePixel = 0,
@@ -3176,9 +3281,9 @@ create("TextLabel", {
     Size = UDim2.new(1, 0, 0, 14),
     BackgroundTransparency = 1,
     FontFace = FONT.regular,
-    TextSize = 9,
+    TextSize = IS_TOUCH and 10 or 9,
     TextColor3 = T.dim,
-    Text = "RightShift to toggle",
+    Text = IS_TOUCH and "Tap the spade to reopen" or "RightShift to toggle",
     TextXAlignment = Enum.TextXAlignment.Center,
 })
 
@@ -3426,11 +3531,12 @@ end
 uiToast = pushToast
 
 -- Minimized icon ------------------------------------------------------
+local MINI_SIZE = IS_TOUCH and 60 or 52
 local Mini = create("TextButton", {
     Name = "Mini",
     Parent = ScreenGui,
-    Position = UDim2.fromOffset(20, 60),
-    Size = UDim2.fromOffset(52, 52),
+    Position = UDim2.fromOffset(IS_TOUCH and 14 or 20, IS_TOUCH and 86 or 60),
+    Size = UDim2.fromOffset(MINI_SIZE, MINI_SIZE),
     BackgroundColor3 = T.panel,
     BackgroundTransparency = 0.04,
     BorderSizePixel = 0,
@@ -3439,7 +3545,7 @@ local Mini = create("TextButton", {
     Visible = false,
     ZIndex = 50,
 })
-corner(Mini, 26)
+corner(Mini, MINI_SIZE / 2)
 local MiniRing = stroke(Mini, T.accent, 0.3, 1.5)
 local MiniGlow = create("Frame", {
     Parent = Mini,
@@ -4749,7 +4855,9 @@ buttonRow(pMisc, {
 sectionTitle(pMisc, 6, "CONTROLS")
 infoRow(pMisc, {
     order = 7, height = 50,
-    text = "RightShift hides or shows the window | drag the header to move it | - or x tucks it into the round corner icon",
+    text = IS_TOUCH
+        and "Tap the round spade in the corner to reopen | drag the header to move the window | - tucks it away"
+        or "RightShift hides or shows the window | drag the header to move it | - or x tucks it into the round corner icon",
 })
 buttonRow(pMisc, {
     order = 8, title = "Unload Script", danger = true,
@@ -4857,6 +4965,18 @@ task.delay(0.5, function()
         layoutWindow()
     end
 end)
+-- Phones report a placeholder ViewportSize while the client is still loading;
+-- re-layout once the real viewport lands.
+for _, delayAt in ipairs({ 1.2, 2.4, 4.0 }) do
+    task.delay(delayAt, function()
+        if ScriptAlive then
+            layoutWindow()
+            if Main.Visible then
+                clampToScreen(Main)
+            end
+        end
+    end)
+end
 
 DragArea.InputBegan:Connect(function(input)
     if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then
@@ -4977,17 +5097,49 @@ track(UserInputService.InputBegan:Connect(function(input, gameProcessed)
     end
 end))
 
-local cam = Workspace.CurrentCamera
-if cam then
-    track(cam:GetPropertyChangedSignal("ViewportSize"):Connect(function()
-        MainScale.Scale = computeScale()
-        if Main.Visible then
-            clampToScreen(Main)
-        elseif Mini.Visible then
-            clampToScreen(Mini)
-        end
-    end))
+local camResizeConn = nil
+local welcomeScaleTarget = nil
+local Welcome, WelcomeScale = nil, nil
+local function onViewportChanged()
+    if not ScriptAlive then
+        return
+    end
+    MainScale.Scale = computeScale()
+    if Welcome and Welcome.Visible and WelcomeScale and welcomeScaleTarget then
+        WelcomeScale.Scale = welcomeScaleTarget()
+    end
+    if Main.Visible then
+        clampToScreen(Main)
+    elseif Mini.Visible then
+        clampToScreen(Mini)
+    end
 end
+local function bindCameraResize()
+    if camResizeConn then
+        pcall(function()
+            camResizeConn:Disconnect()
+        end)
+        camResizeConn = nil
+    end
+    local cam = Workspace.CurrentCamera
+    if cam then
+        camResizeConn = cam:GetPropertyChangedSignal("ViewportSize"):Connect(onViewportChanged)
+        track(camResizeConn)
+    end
+end
+bindCameraResize()
+track(Workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+    bindCameraResize()
+    if ScriptAlive then
+        task.defer(layoutWindow)
+    end
+end))
+track(UserInputService:GetPropertyChangedSignal("TouchEnabled"):Connect(function()
+    -- Touchscreens can report TouchEnabled a frame late on some builds.
+    if UserInputService.TouchEnabled and not IS_TOUCH then
+        IS_TOUCH = true
+    end
+end))
 
 ----------------------------------------------------------------------
 -- 17. Loading screen + CoreHub welcome card
@@ -5094,7 +5246,7 @@ create("TextLabel", {
     FontFace = FONT.semibold,
     TextSize = 10,
     TextColor3 = T.muted,
-    Text = "ASCENDIA ONLINE  |  OP SUITE  |  v2.4",
+    Text = "ASCENDIA ONLINE SCRIPT  |  OP SUITE  |  v2.4",
     TextXAlignment = Enum.TextXAlignment.Center,
     ZIndex = 5003,
 })
@@ -5141,7 +5293,7 @@ local SplashFooter = create("TextLabel", {
     FontFace = FONT.regular,
     TextSize = 9,
     TextColor3 = T.dim,
-    Text = INVITE_CODE,
+    Text = GATE_LABEL .. "  |  " .. INVITE_CODE,
     TextXAlignment = Enum.TextXAlignment.Center,
     ZIndex = 5003,
 })
@@ -5151,7 +5303,7 @@ tween(SplashFill, TweenInfo.new(1.75, Enum.EasingStyle.Quint, Enum.EasingDirecti
 })
 
 -- Welcome card ---------------------------------------------------------
-local Welcome = create("Frame", {
+Welcome = create("Frame", {
     Name = "Welcome",
     Parent = ScreenGui,
     Size = UDim2.fromScale(1, 1),
@@ -5168,14 +5320,14 @@ local WelcomeCard = create("Frame", {
     Parent = Welcome,
     AnchorPoint = Vector2.new(0.5, 0.5),
     Position = UDim2.fromScale(0.5, 0.5),
-    Size = UDim2.fromOffset(412, 196),
+    Size = UDim2.fromOffset(412, 232),
     BackgroundColor3 = T.panel,
     BorderSizePixel = 0,
     ZIndex = 4991,
 })
 corner(WelcomeCard, 14)
 stroke(WelcomeCard, T.track, 0.1, 1)
-local WelcomeScale = create("UIScale", { Parent = WelcomeCard, Scale = 1 })
+WelcomeScale = create("UIScale", { Parent = WelcomeCard, Scale = 1 })
 
 local WelcomeCardBack = create("Frame", {
     Parent = WelcomeCard,
@@ -5218,7 +5370,7 @@ create("TextLabel", {
     FontFace = FONT.black,
     TextSize = 19,
     TextColor3 = T.text,
-    Text = "Welcome to CoreHub",
+    Text = SCRIPT_NAME,
     TextXAlignment = Enum.TextXAlignment.Left,
     ZIndex = 4993,
 })
@@ -5230,7 +5382,7 @@ create("TextLabel", {
     FontFace = FONT.regular,
     TextSize = 10,
     TextColor3 = T.muted,
-    Text = "Free scripts, updates and support. Join the Discord so you never miss a drop.",
+    Text = SCRIPT_TAGLINE,
     TextXAlignment = Enum.TextXAlignment.Left,
     TextYAlignment = Enum.TextYAlignment.Top,
     TextWrapped = true,
@@ -5261,9 +5413,42 @@ create("TextLabel", {
     ZIndex = 4993,
 })
 
+local WelcomeGate = create("TextButton", {
+    Parent = WelcomeCard,
+    Position = UDim2.fromOffset(18, 118),
+    Size = UDim2.new(1, -36, 0, 32),
+    BackgroundColor3 = T.bg,
+    BackgroundTransparency = 0.12,
+    BorderSizePixel = 0,
+    Text = "",
+    AutoButtonColor = false,
+    ZIndex = 4992,
+})
+corner(WelcomeGate, 8)
+stroke(WelcomeGate, T.accent, 0.55, 1)
+create("TextLabel", {
+    Parent = WelcomeGate,
+    Position = UDim2.fromOffset(12, 0),
+    Size = UDim2.new(1, -24, 1, 0),
+    BackgroundTransparency = 1,
+    FontFace = FONT.semibold,
+    TextSize = 11,
+    TextColor3 = T.accent,
+    Text = "\u{2660}  " .. GATE_LABEL,
+    TextXAlignment = Enum.TextXAlignment.Center,
+    TextYAlignment = Enum.TextYAlignment.Center,
+    ZIndex = 4993,
+})
+WelcomeGate.MouseEnter:Connect(function()
+    tween(WelcomeGate, EASE, { BackgroundColor3 = T.card, BackgroundTransparency = 0.02 })
+end)
+WelcomeGate.MouseLeave:Connect(function()
+    tween(WelcomeGate, EASE, { BackgroundColor3 = T.bg, BackgroundTransparency = 0.12 })
+end)
+
 local WelcomeJoin = create("TextButton", {
     Parent = WelcomeCard,
-    Position = UDim2.fromOffset(18, 122),
+    Position = UDim2.fromOffset(18, 160),
     Size = UDim2.new(0.5, -24, 0, 36),
     BackgroundColor3 = T.accent,
     BackgroundTransparency = 0.02,
@@ -5285,7 +5470,7 @@ end)
 
 local WelcomeCopy = create("TextButton", {
     Parent = WelcomeCard,
-    Position = UDim2.new(0.5, 6, 0, 122),
+    Position = UDim2.new(0.5, 6, 0, 160),
     Size = UDim2.new(0.5, -24, 0, 36),
     BackgroundColor3 = T.card,
     BackgroundTransparency = 0.05,
@@ -5308,13 +5493,13 @@ end)
 
 create("TextLabel", {
     Parent = WelcomeCard,
-    Position = UDim2.fromOffset(0, 166),
+    Position = UDim2.fromOffset(0, 204),
     Size = UDim2.new(1, 0, 0, 14),
     BackgroundTransparency = 1,
     FontFace = FONT.regular,
     TextSize = 9,
     TextColor3 = T.dim,
-    Text = "Reopen this card any time from the invite chip in the top bar.",
+    Text = "Invite chip reopens this card  |  24h keys: " .. GATE_LABEL,
     TextXAlignment = Enum.TextXAlignment.Center,
     ZIndex = 4993,
 })
@@ -5335,12 +5520,18 @@ local function fadeSplashOut()
     end
 end
 
+welcomeScaleTarget = function()
+    local vp = viewport()
+    return math.clamp(math.min((vp.X - 24) / 412, (vp.Y - 24) / 232, 1), 0.6, 1)
+end
+
 local function openWelcome()
+    local fit = welcomeScaleTarget()
     Welcome.Visible = true
     Welcome.BackgroundTransparency = 1
-    WelcomeScale.Scale = 0.93
+    WelcomeScale.Scale = fit * 0.93
     tween(Welcome, TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { BackgroundTransparency = 0.2 })
-    tween(WelcomeScale, TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 })
+    tween(WelcomeScale, TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = fit })
 end
 
 local function closeWelcome()
@@ -5363,7 +5554,7 @@ local function revealUI()
     layoutWindow()
     clampToScreen(Main)
     setStatus("Ready")
-    toast("Welcome to CoreHub", T.accent)
+    toast(SCRIPT_NAME .. " loaded", T.accent)
 end
 
 WelcomeJoin.Activated:Connect(function()
@@ -5375,6 +5566,9 @@ WelcomeCopy.Activated:Connect(function()
     copyDiscordInvite(false)
     closeWelcome()
     revealUI()
+end)
+WelcomeGate.Activated:Connect(function()
+    copyGateLink(false)
 end)
 
 task.spawn(function()
@@ -5400,9 +5594,9 @@ end)
 ----------------------------------------------------------------------
 -- 18. Boot + unload
 ----------------------------------------------------------------------
-setStatus("CoreHub v2.4 ready")
+setStatus(SCRIPT_NAME .. " ready")
 toast("CoreHub v2.4 loaded", T.accent)
-print("[CoreHub] loaded - v2.4")
+print("[CoreHub] loaded - " .. SCRIPT_NAME .. " v2.4")
 saveConfig()
 
 genv.LumenHub_Unload = function()
