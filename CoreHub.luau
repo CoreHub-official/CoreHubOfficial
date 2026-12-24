@@ -2830,6 +2830,8 @@ end))
 -- silently dropped), so the ScreenGui exists but never draws. PlayerGui is the
 -- one parent every executor can write and the client always renders, so touch
 -- devices use it first; desktop keeps gethui/CoreGui (survives ResetOnSpawn).
+local ScreenGui
+do
 local function getPlayerGui()
     local pg = LP:FindFirstChild("PlayerGui")
     if pg then
@@ -2903,7 +2905,7 @@ for _, parent in ipairs(cleanupParents) do
     end
 end
 
-local ScreenGui = create("ScreenGui", {
+ScreenGui = create("ScreenGui", {
     Name = "LumenHub",
     Parent = guiParent,
     ResetOnSpawn = false,
@@ -2930,6 +2932,7 @@ do
     end
 end
 print("[CoreHub] UI parent: " .. tostring(ScreenGui.Parent and ScreenGui.Parent:GetFullName() or "nil") .. (IS_TOUCH and " (touch)" or ""))
+end
 
 local Main = create("Frame", {
     Name = "Main",
@@ -2944,7 +2947,9 @@ local Main = create("Frame", {
 corner(Main, 14)
 stroke(Main, T.accent2, 0.78, 1)
 local MainScale = create("UIScale", { Parent = Main, Scale = 1 })
+local DragArea, MinBtn, CloseBtn
 
+do
 -- CoreHub backdrop: black card-table gradient with a ghosted ace-of-spades suit.
 local Backdrop = create("Frame", {
     Name = "Backdrop",
@@ -3004,7 +3009,7 @@ local Header = create("Frame", {
     BorderSizePixel = 0,
     ZIndex = 3,
 })
-local DragArea = create("TextButton", {
+DragArea = create("TextButton", {
     Name = "DragArea",
     Parent = Header,
     Size = UDim2.new(1, -76, 1, 0),
@@ -3149,10 +3154,13 @@ local function headerButton(text, xOff, color)
     end)
     return btn
 end
-local MinBtn = headerButton("-", -40, T.muted)
-local CloseBtn = headerButton("x", -8, T.accent2)
+MinBtn = headerButton("-", -40, T.muted)
+CloseBtn = headerButton("x", -8, T.accent2)
+end
 
 -- Sidebar -------------------------------------------------------------
+local Pages
+do
 local Sidebar = create("Frame", {
     Name = "Sidebar",
     Parent = Main,
@@ -3310,7 +3318,7 @@ local PagesHolder = create("Frame", {
     ZIndex = 3,
 })
 
-local Pages = {}
+Pages = {}
 for _, tab in ipairs(TABS) do
     local page = create("ScrollingFrame", {
         Name = tab.key .. "Page",
@@ -3381,8 +3389,10 @@ for tabKey, entry in pairs(SideButtons) do
     end)
 end
 selectTab("Farm")
+end
 
 -- Footer status -------------------------------------------------------
+do
 local Footer = create("Frame", {
     Name = "Footer",
     Parent = Main,
@@ -3529,10 +3539,13 @@ local function pushToast(text, color)
     end)
 end
 uiToast = pushToast
+end
 
 -- Minimized icon ------------------------------------------------------
+local Mini
+do
 local MINI_SIZE = IS_TOUCH and 60 or 52
-local Mini = create("TextButton", {
+Mini = create("TextButton", {
     Name = "Mini",
     Parent = ScreenGui,
     Position = UDim2.fromOffset(IS_TOUCH and 14 or 20, IS_TOUCH and 86 or 60),
@@ -3613,7 +3626,10 @@ end)
 Mini.MouseLeave:Connect(function()
     miniHover(false)
 end)
+end
 
+local farmHud, questHud, statsHud
+do
 ----------------------------------------------------------------------
 -- 13. Widgets
 ----------------------------------------------------------------------
@@ -4365,6 +4381,7 @@ end
 -- 14. Pages
 ----------------------------------------------------------------------
 -- Movement ------------------------------------------------------------
+do
 local pMove = Pages.Movement
 sectionTitle(pMove, 1, "SPEED")
 toggleRow(pMove, {
@@ -4391,8 +4408,10 @@ infoRow(pMove, {
     order = 10, height = 52,
     text = "Flight mirrors the game's own WingFlight rig: Attachment + AlignOrientation + LinearVelocity with ground states suspended. Disabled while the farm owns movement.",
 })
+end
 
 -- Farm ----------------------------------------------------------------
+do
 local pFarm = Pages.Farm
 sectionTitle(pFarm, 1, "TARGET")
 dropdownRow(pFarm, {
@@ -4423,11 +4442,13 @@ choiceRow(pFarm, {
 })
 sliderRow(pFarm, { order = 10, key = "engage", title = "Engage Distance", min = 2, max = 12, step = 0.5 })
 sliderRow(pFarm, { order = 11, key = "farmRange", title = "Target Range", min = 40, max = 900, step = 10 })
-local _, farmHud = infoRow(pFarm, {
+farmHud = select(2, infoRow(pFarm, {
     order = 12, height = 46, text = "Idle", truncate = false, color = T.text,
-})
+}))
+end
 
 -- Quests --------------------------------------------------------------
+do
 local pQuest = Pages.Quests
 sectionTitle(pQuest, 1, "QUEST LOOP")
 toggleRow(pQuest, {
@@ -4442,15 +4463,17 @@ toggleRow(pQuest, {
     order = 4, key = "autoChests", title = "Auto Open Chests",
     subtitle = "Walks to your quest chests and opens them through the chest request",
 })
-local _, questHud = infoRow(pQuest, {
+questHud = select(2, infoRow(pQuest, {
     order = 5, height = 44, text = "No active quests", truncate = false, color = T.text,
-})
+}))
 infoRow(pQuest, {
     order = 6, height = 58,
     text = "While quest automation owns a target, Auto Farm locks onto that mob type. Turn both quest switches off to farm the dropdown target freely.",
 })
+end
 
 -- Tower ---------------------------------------------------------------
+do
 local pTower = Pages.Tower
 sectionTitle(pTower, 1, "AUTO LOOP")
 toggleRow(pTower, {
@@ -4470,12 +4493,12 @@ choiceRow(pTower, {
         end
     end,
 })
-local _, towerStatus = infoRow(pTower, {
+local towerStatus = select(2, infoRow(pTower, {
     order = 5, height = 52, text = "Reading tower state...", color = T.text,
-})
-local _, towerLocation = infoRow(pTower, {
+}))
+local towerLocation = select(2, infoRow(pTower, {
     order = 6, height = 46, text = "", color = T.muted,
-})
+}))
 Tower.ui = { status = towerStatus, location = towerLocation }
 sectionTitle(pTower, 7, "BEACONS")
 infoRow(pTower, {
@@ -4561,8 +4584,10 @@ infoRow(pTower, {
     order = 16, height = 58,
     text = "Dungeon board is read from workspace.Dungeons.RootHalls_1.QuestBoard. Quests page turns them in at the board once you are inside.",
 })
+end
 
 -- Inventory ------------------------------------------------------------
+do
 local pInv = Pages.Inventory
 sectionTitle(pInv, 1, "AUTO EQUIP")
 toggleRow(pInv, {
@@ -4578,9 +4603,9 @@ toggleRow(pInv, {
     subtitle = "Highest effective HP: armor health and defense for your level",
 })
 sectionTitle(pInv, 5, "LOADOUT")
-local _, weaponHud = infoRow(pInv, { order = 6, height = 32, text = "Weapon: -", color = T.text })
-local _, armorHud = infoRow(pInv, { order = 7, height = 32, text = "Armor: -", color = T.text })
-local _, invHud = infoRow(pInv, { order = 8, height = 30, text = "Inventory: scanning", color = T.muted })
+local weaponHud = select(2, infoRow(pInv, { order = 6, height = 32, text = "Weapon: -", color = T.text }))
+local armorHud = select(2, infoRow(pInv, { order = 7, height = 32, text = "Armor: -", color = T.text }))
+local invHud = select(2, infoRow(pInv, { order = 8, height = 30, text = "Inventory: scanning", color = T.muted }))
 sectionTitle(pInv, 9, "GEAR")
 local gearHolder = create("Frame", {
     Parent = pInv,
@@ -4819,8 +4844,10 @@ Inventory.panelRefresh = function()
     rebuildGear(false)
     refreshEquipped()
 end
+end
 
 -- Visuals -------------------------------------------------------------
+do
 local pVis = Pages.Visuals
 sectionTitle(pVis, 1, "ESP")
 toggleRow(pVis, {
@@ -4831,8 +4858,10 @@ toggleRow(pVis, { order = 3, key = "espNames", title = "Show Names" })
 toggleRow(pVis, { order = 4, key = "espHealth", title = "Show Health" })
 toggleRow(pVis, { order = 5, key = "espDist", title = "Show Distance" })
 sliderRow(pVis, { order = 6, key = "espRange", title = "ESP Max Distance", min = 50, max = 1500, step = 25 })
+end
 
 -- Misc ----------------------------------------------------------------
+do
 local pMisc = Pages.Misc
 sectionTitle(pMisc, 1, "SESSION")
 toggleRow(pMisc, {
@@ -4840,9 +4869,9 @@ toggleRow(pMisc, {
     subtitle = "Keeps the session alive when Idled fires",
 })
 sectionTitle(pMisc, 3, "STATS")
-local _, statsHud = infoRow(pMisc, {
+statsHud = select(2, infoRow(pMisc, {
     order = 4, height = 46, text = "Kills 0 | Quests 0 | Chests 0", color = T.text,
-})
+}))
 buttonRow(pMisc, {
     order = 5, title = "Reset Session Stats",
     onClick = function()
@@ -4867,6 +4896,8 @@ buttonRow(pMisc, {
         end
     end,
 })
+end
+end
 
 ----------------------------------------------------------------------
 -- 15. HUD refresh
